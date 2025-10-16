@@ -1,0 +1,595 @@
+// Copyright 2010-2012 The W32 Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package w32
+
+import (
+	"os"
+	"syscall"
+	"unsafe"
+)
+
+var (
+	modkernel32 = syscall.NewLazyDLL("kernel32.dll")
+
+	procGetModuleHandle    = modkernel32.NewProc("GetModuleHandleW")
+	procMulDiv             = modkernel32.NewProc("MulDiv")
+	procGetConsoleWindow   = modkernel32.NewProc("GetConsoleWindow")
+	procGetCurrentThread   = modkernel32.NewProc("GetCurrentThread")
+	procGetLogicalDrives   = modkernel32.NewProc("GetLogicalDrives")
+	procGetUserDefaultLCID = modkernel32.NewProc("GetUserDefaultLCID")
+	procLstrlen            = modkernel32.NewProc("lstrlenW")
+	procLstrcpy            = modkernel32.NewProc("lstrcpyW")
+	procGlobalAlloc        = modkernel32.NewProc("GlobalAlloc")
+	procGlobalFree         = modkernel32.NewProc("GlobalFree")
+	procGlobalLock         = modkernel32.NewProc("GlobalLock")
+	procGlobalUnlock       = modkernel32.NewProc("GlobalUnlock")
+	procMoveMemory         = modkernel32.NewProc("RtlMoveMemory")
+	procFindResource       = modkernel32.NewProc("FindResourceW")
+	procSizeofResource     = modkernel32.NewProc("SizeofResource")
+	procLockResource       = modkernel32.NewProc("LockResource")
+	procLoadResource       = modkernel32.NewProc("LoadResource")
+	procGetLastError       = modkernel32.NewProc("GetLastError")
+	// procOpenProcess                = modkernel32.NewProc("OpenProcess")
+	// procTerminateProcess           = modkernel32.NewProc("TerminateProcess")
+	procCloseHandle                = modkernel32.NewProc("CloseHandle")
+	procCreateToolhelp32Snapshot   = modkernel32.NewProc("CreateToolhelp32Snapshot")
+	procModule32First              = modkernel32.NewProc("Module32FirstW")
+	procModule32Next               = modkernel32.NewProc("Module32NextW")
+	procGetSystemTimes             = modkernel32.NewProc("GetSystemTimes")
+	procGetConsoleScreenBufferInfo = modkernel32.NewProc("GetConsoleScreenBufferInfo")
+	procSetConsoleTextAttribute    = modkernel32.NewProc("SetConsoleTextAttribute")
+	procGetDiskFreeSpaceEx         = modkernel32.NewProc("GetDiskFreeSpaceExW")
+	procGetProcessTimes            = modkernel32.NewProc("GetProcessTimes")
+	procSetSystemTime              = modkernel32.NewProc("SetSystemTime")
+	procGetSystemTime              = modkernel32.NewProc("GetSystemTime")
+	procVirtualAllocEx             = modkernel32.NewProc("VirtualAllocEx")
+	procVirtualFreeEx              = modkernel32.NewProc("VirtualFreeEx")
+	procWriteProcessMemory         = modkernel32.NewProc("WriteProcessMemory")
+	procReadProcessMemory          = modkernel32.NewProc("ReadProcessMemory")
+	procQueryPerformanceCounter    = modkernel32.NewProc("QueryPerformanceCounter")
+	procQueryPerformanceFrequency  = modkernel32.NewProc("QueryPerformanceFrequency")
+	procGetNativeSystemInfo        = modkernel32.NewProc("GetNativeSystemInfo")
+
+	procProcess32Next          = modkernel32.NewProc("Process32NextW")
+	procProcess32First         = modkernel32.NewProc("Process32FirstW")
+	procGetProcessId           = modkernel32.NewProc("GetProcessId")
+	procGetLogicalDriveStrings = modkernel32.NewProc("GetLogicalDriveStringsW")
+	procGetDriveType           = modkernel32.NewProc("GetDriveTypeW")
+	procGetCurrentProcess      = modkernel32.NewProc("GetCurrentProcess")
+
+	procQueryFullProcessImageName = modkernel32.NewProc("QueryFullProcessImageNameW")
+
+	procCreateEvent             = modkernel32.NewProc("CreateEventW")
+	procCreateMutex             = modkernel32.NewProc("CreateMutexW")
+	procGetProfileString        = modkernel32.NewProc("GetProfileStringW")
+	procGetPrivateProfileString = modkernel32.NewProc("GetPrivateProfileStringW")
+
+	procGenerateConsoleCtrlEvent = modkernel32.NewProc("GenerateConsoleCtrlEvent")
+
+	procCreateFile               = modkernel32.NewProc("CreateFileW")
+	procGetUserDefaultLocaleName = modkernel32.NewProc("GetUserDefaultLocaleName")
+)
+
+func GetProfileString(lpAppName, lpKeyName, lpDefault string) string {
+
+	var buf [260 * 2]byte
+
+	ret, _, _ := procGetProfileString.Call(
+		StringToUTF16Ptr(lpAppName),
+		StringToUTF16Ptr(lpKeyName),
+		StringToUTF16Ptr(lpDefault),
+		SpliceToPtr(buf[:]),
+		uintptr(len(buf)/2),
+	)
+	if ret > 0 {
+		return UTF16ByteToString(buf[:])
+	}
+	return lpDefault
+}
+
+func GetPrivateProfileString(lpAppName, lpKeyName, lpDefault, lpFileName string) string {
+
+	var buf [260 * 2]byte
+
+	ret, _, _ := procGetPrivateProfileString.Call(
+		StringToUTF16Ptr(lpAppName),
+		StringToUTF16Ptr(lpKeyName),
+		StringToUTF16Ptr(lpDefault),
+		SpliceToPtr(buf[:]),
+		uintptr(len(buf)/2),
+		StringToUTF16Ptr(lpFileName),
+	)
+	if ret > 0 {
+		return UTF16ByteToString(buf[:])
+	}
+	return lpDefault
+}
+
+func GetModuleHandle(modulename string) HINSTANCE {
+	var mn uintptr
+	if modulename == "" {
+		mn = 0
+	} else {
+		mn = uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(modulename)))
+	}
+	ret, _, _ := procGetModuleHandle.Call(mn)
+	return HINSTANCE(ret)
+}
+
+func MulDiv(number, numerator, denominator int) int {
+	ret, _, _ := procMulDiv.Call(
+		uintptr(number),
+		uintptr(numerator),
+		uintptr(denominator))
+
+	return int(ret)
+}
+
+func GetConsoleWindow() HWND {
+	ret, _, _ := procGetConsoleWindow.Call()
+
+	return HWND(ret)
+}
+
+func GetCurrentThread() HANDLE {
+	ret, _, _ := procGetCurrentThread.Call()
+
+	return HANDLE(ret)
+}
+
+func GetLogicalDrives() uint32 {
+	ret, _, _ := procGetLogicalDrives.Call()
+
+	return uint32(ret)
+}
+
+func GetUserDefaultLCID() uint32 {
+	ret, _, _ := procGetUserDefaultLCID.Call()
+
+	return uint32(ret)
+}
+
+func Lstrlen(lpString *uint16) int {
+	ret, _, _ := procLstrlen.Call(uintptr(unsafe.Pointer(lpString)))
+
+	return int(ret)
+}
+
+func Lstrcpy(buf []uint16, lpString *uint16) {
+	procLstrcpy.Call(
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(lpString)))
+}
+
+func GlobalAlloc(uFlags uint, dwBytes uint32) HGLOBAL {
+	ret, _, _ := procGlobalAlloc.Call(
+		uintptr(uFlags),
+		uintptr(dwBytes))
+
+	if ret == 0 {
+		panic("GlobalAlloc failed")
+	}
+
+	return HGLOBAL(ret)
+}
+
+func GlobalFree(hMem HGLOBAL) {
+	ret, _, _ := procGlobalFree.Call(uintptr(hMem))
+
+	if ret != 0 {
+		panic("GlobalFree failed")
+	}
+}
+
+func GlobalLock(hMem HGLOBAL) unsafe.Pointer {
+	ret, _, _ := procGlobalLock.Call(uintptr(hMem))
+
+	if ret == 0 {
+		panic("GlobalLock failed")
+	}
+
+	return unsafe.Pointer(ret)
+}
+
+func GlobalUnlock(hMem HGLOBAL) bool {
+	ret, _, _ := procGlobalUnlock.Call(uintptr(hMem))
+
+	return ret != 0
+}
+
+func MoveMemory(destination, source unsafe.Pointer, length uint32) {
+	procMoveMemory.Call(
+		uintptr(unsafe.Pointer(destination)),
+		uintptr(source),
+		uintptr(length))
+}
+
+func FindResource(hModule HMODULE, lpName, lpType *uint16) (HRSRC, error) {
+	ret, _, lastErr := procFindResource.Call(
+		uintptr(hModule),
+		uintptr(unsafe.Pointer(lpName)),
+		uintptr(unsafe.Pointer(lpType)))
+
+	if ret == 0 {
+		return 0, lastErr
+	}
+
+	return HRSRC(ret), nil
+}
+
+func SizeofResource(hModule HMODULE, hResInfo HRSRC) uint32 {
+	ret, _, _ := procSizeofResource.Call(
+		uintptr(hModule),
+		uintptr(hResInfo))
+
+	if ret == 0 {
+		panic("SizeofResource failed")
+	}
+
+	return uint32(ret)
+}
+
+func LockResource(hResData HGLOBAL) unsafe.Pointer {
+	ret, _, _ := procLockResource.Call(uintptr(hResData))
+
+	if ret == 0 {
+		panic("LockResource failed")
+	}
+
+	return unsafe.Pointer(ret)
+}
+
+func LoadResource(hModule HMODULE, hResInfo HRSRC) HGLOBAL {
+	ret, _, _ := procLoadResource.Call(
+		uintptr(hModule),
+		uintptr(hResInfo))
+
+	if ret == 0 {
+		panic("LoadResource failed")
+	}
+
+	return HGLOBAL(ret)
+}
+
+func GetLastError() uint32 {
+	ret, _, _ := procGetLastError.Call()
+	return uint32(ret)
+}
+
+// func OpenProcess(desiredAccess uint32, inheritHandle bool, processId uint32) HANDLE {
+// 	inherit := 0
+// 	if inheritHandle {
+// 		inherit = 1
+// 	}
+
+// 	ret, _, _ := procOpenProcess.Call(
+// 		uintptr(desiredAccess),
+// 		uintptr(inherit),
+// 		uintptr(processId))
+// 	return HANDLE(ret)
+// }
+
+// func TerminateProcess(hProcess HANDLE, uExitCode uint) bool {
+// 	ret, _, _ := procTerminateProcess.Call(
+// 		uintptr(hProcess),
+// 		uintptr(uExitCode))
+// 	return ret != 0
+// }
+
+func CloseHandle(object HANDLE) bool {
+	ret, _, _ := procCloseHandle.Call(
+		uintptr(object))
+	return ret != 0
+}
+
+func CreateToolhelp32Snapshot(flags, processId uint32) HANDLE {
+	ret, _, _ := procCreateToolhelp32Snapshot.Call(
+		uintptr(flags),
+		uintptr(processId))
+
+	if ret <= 0 {
+		return HANDLE(0)
+	}
+
+	return HANDLE(ret)
+}
+
+func Module32First(snapshot HANDLE, me *MODULEENTRY32) bool {
+	ret, _, _ := procModule32First.Call(
+		uintptr(snapshot),
+		uintptr(unsafe.Pointer(me)))
+
+	return ret != 0
+}
+
+func Module32Next(snapshot HANDLE, me *MODULEENTRY32) bool {
+	ret, _, _ := procModule32Next.Call(
+		uintptr(snapshot),
+		uintptr(unsafe.Pointer(me)))
+
+	return ret != 0
+}
+
+func Process32First(hSnapshot HANDLE) (bret bool, ent PROCESSENTRY32) {
+	ent.DwSize = DWORD(unsafe.Sizeof(ent))
+	ret, _, _ := procProcess32First.Call(
+		uintptr(hSnapshot),
+		uintptr(unsafe.Pointer(&ent)))
+	bret = 0 != ret
+	return
+}
+
+func Process32Next(hSnapshot HANDLE) (bret bool, ent PROCESSENTRY32) {
+	ent.DwSize = DWORD(unsafe.Sizeof(ent))
+	ret, _, _ := procProcess32Next.Call(
+		uintptr(hSnapshot),
+		uintptr(unsafe.Pointer(&ent)))
+	bret = 0 != ret
+	return
+}
+
+func GetProcessId(hProcess HANDLE) (pid uint) {
+	ret, _, _ := procGetProcessId.Call(uintptr(hProcess))
+	pid = uint(ret)
+	return
+}
+
+func GetLogicalDriveStrings() (ret []string) {
+	var buff [MAX_PATH]uint16
+	res, _, _ := procGetLogicalDriveStrings.Call(uintptr(MAX_PATH), uintptr(Utf16SpliceToPtr(buff[:])))
+	if res == 0 {
+		return nil
+	}
+	for i := 0; ; {
+		if buff[i] == 0 {
+			break
+		}
+		v := UTF16SpliceToString(buff[i:])
+		ret = append(ret, v)
+		i += len(v) + 1
+	}
+	return
+}
+
+func QueryFullProcessImageName(hProcess HANDLE, dwFlags uint32) string {
+	var buff [MAX_PATH]uint16
+	size := DWORD(MAX_PATH)
+	r, _, _ := procQueryFullProcessImageName.Call(
+		uintptr(hProcess),
+		uintptr(dwFlags),
+		uintptr(Utf16SpliceToPtr(buff[:])),
+		uintptr(unsafe.Pointer(&size)))
+	if r == 0 {
+		return ""
+	}
+	return UTF16SpliceToString(buff[:])
+}
+
+func CreateEvent(lpEventAttributes *SECURITY_ATTRIBUTES, bManualReset, bInitialState bool, name string) HANDLE {
+	h, _, _ := procCreateEvent.Call(uintptr(unsafe.Pointer(lpEventAttributes)),
+		uintptr(BoolToBOOL(bManualReset)),
+		uintptr(BoolToBOOL(bInitialState)),
+		uintptr(StringToUTF16Ptr(name)))
+	if h == INVALID_HANDLE_VALUE {
+		h = 0
+	}
+	return HANDLE(h)
+}
+
+func CreateMutex(lpMutexAttributes *SECURITY_ATTRIBUTES, bInitialOwner bool, name string) (HANDLE, error) {
+	h, _, last := procCreateMutex.Call(uintptr(unsafe.Pointer(lpMutexAttributes)),
+		uintptr(BoolToBOOL(bInitialOwner)),
+		uintptr(StringToUTF16Ptr(name)))
+	if h == INVALID_HANDLE_VALUE {
+		h = 0
+	}
+	return HANDLE(h), last
+}
+
+func GetDriveType(rootPathName string) uint {
+	ret, _, _ := procGetDriveType.Call(uintptr(StringToUTF16Ptr(rootPathName)))
+	return uint(ret)
+}
+
+func GetCurrentProcess() HANDLE {
+
+	h, _, _ := procGetCurrentProcess.Call()
+	if uint32(h) == INVALID_HANDLE_VALUE {
+		s := OpenProcess(PROCESS_ALL_ACCESS, false, uintptr(os.Getpid()))
+		if uint32(s) == INVALID_HANDLE_VALUE {
+			return 0
+		}
+		h = uintptr(s)
+	}
+	return HANDLE(h)
+
+}
+
+func GenerateConsoleCtrlEvent(dwCtrlEvent DWORD, dwProcessGroupId uint) bool {
+	ret, _, _ := procGenerateConsoleCtrlEvent.Call(
+		uintptr(dwCtrlEvent),
+		uintptr(dwProcessGroupId))
+	return ret != 0
+}
+
+func GetSystemTimes(lpIdleTime, lpKernelTime, lpUserTime *FILETIME) bool {
+	ret, _, _ := procGetSystemTimes.Call(
+		uintptr(unsafe.Pointer(lpIdleTime)),
+		uintptr(unsafe.Pointer(lpKernelTime)),
+		uintptr(unsafe.Pointer(lpUserTime)))
+
+	return ret != 0
+}
+
+func GetProcessTimes(hProcess HANDLE, lpCreationTime, lpExitTime, lpKernelTime, lpUserTime *FILETIME) bool {
+	ret, _, _ := procGetProcessTimes.Call(
+		uintptr(hProcess),
+		uintptr(unsafe.Pointer(lpCreationTime)),
+		uintptr(unsafe.Pointer(lpExitTime)),
+		uintptr(unsafe.Pointer(lpKernelTime)),
+		uintptr(unsafe.Pointer(lpUserTime)))
+
+	return ret != 0
+}
+
+func GetConsoleScreenBufferInfo(hConsoleOutput HANDLE) *CONSOLE_SCREEN_BUFFER_INFO {
+	var csbi CONSOLE_SCREEN_BUFFER_INFO
+	ret, _, _ := procGetConsoleScreenBufferInfo.Call(
+		uintptr(hConsoleOutput),
+		uintptr(unsafe.Pointer(&csbi)))
+	if ret == 0 {
+		return nil
+	}
+	return &csbi
+}
+
+func SetConsoleTextAttribute(hConsoleOutput HANDLE, wAttributes uint16) bool {
+	ret, _, _ := procSetConsoleTextAttribute.Call(
+		uintptr(hConsoleOutput),
+		uintptr(wAttributes))
+	return ret != 0
+}
+
+func GetDiskFreeSpaceEx(dirName string) (r bool,
+	freeBytesAvailable, totalNumberOfBytes, totalNumberOfFreeBytes uint64) {
+	ret, _, _ := procGetDiskFreeSpaceEx.Call(
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(dirName))),
+		uintptr(unsafe.Pointer(&freeBytesAvailable)),
+		uintptr(unsafe.Pointer(&totalNumberOfBytes)),
+		uintptr(unsafe.Pointer(&totalNumberOfFreeBytes)))
+	return ret != 0,
+		freeBytesAvailable, totalNumberOfBytes, totalNumberOfFreeBytes
+}
+
+// GetNativeSystemInfo ...
+func GetNativeSystemInfo(lpSystemInfo *SystemInfo) {
+	procGetNativeSystemInfo.Call(uintptr(unsafe.Pointer(lpSystemInfo)))
+}
+
+func GetSystemTime() *SYSTEMTIME {
+	var time SYSTEMTIME
+	procGetSystemTime.Call(
+		uintptr(unsafe.Pointer(&time)))
+	return &time
+}
+
+func SetSystemTime(time *SYSTEMTIME) bool {
+	ret, _, _ := procSetSystemTime.Call(
+		uintptr(unsafe.Pointer(time)))
+	return ret != 0
+}
+
+func VirtualAllocEx(hProcess HANDLE, lpAddress, dwSize uintptr, flAllocationType, flProtect uint32) uintptr {
+	ret, _, _ := procVirtualAllocEx.Call(
+		uintptr(hProcess),
+		lpAddress,
+		dwSize,
+		uintptr(flAllocationType),
+		uintptr(flProtect),
+	)
+
+	return ret
+}
+
+func VirtualFreeEx(hProcess HANDLE, lpAddress, dwSize uintptr, dwFreeType uint32) bool {
+	ret, _, _ := procVirtualFreeEx.Call(
+		uintptr(hProcess),
+		lpAddress,
+		dwSize,
+		uintptr(dwFreeType),
+	)
+
+	return ret != 0
+}
+
+func WriteProcessMemory(hProcess HANDLE, lpBaseAddress, lpBuffer, nSize uintptr) (int, bool) {
+	var nBytesWritten int
+	ret, _, _ := procWriteProcessMemory.Call(
+		uintptr(hProcess),
+		lpBaseAddress,
+		lpBuffer,
+		nSize,
+		uintptr(unsafe.Pointer(&nBytesWritten)),
+	)
+
+	return nBytesWritten, ret != 0
+}
+
+func ReadProcessMemory(hProcess HANDLE, lpBaseAddress, nSize uintptr) (lpBuffer []uint16, lpNumberOfBytesRead int, ok bool) {
+
+	var nBytesRead int
+	buf := make([]uint16, nSize)
+	ret, _, _ := procReadProcessMemory.Call(
+		uintptr(hProcess),
+		lpBaseAddress,
+		uintptr(unsafe.Pointer(&buf[0])),
+		nSize,
+		uintptr(unsafe.Pointer(&nBytesRead)),
+	)
+
+	return buf, nBytesRead, ret != 0
+}
+
+func QueryPerformanceCounter() uint64 {
+	result := uint64(0)
+	procQueryPerformanceCounter.Call(
+		uintptr(unsafe.Pointer(&result)),
+	)
+
+	return result
+}
+
+func QueryPerformanceFrequency() uint64 {
+	result := uint64(0)
+	procQueryPerformanceFrequency.Call(
+		uintptr(unsafe.Pointer(&result)),
+	)
+
+	return result
+}
+
+// GetSystemVersion 系统版本
+func GetSystemVersion() (m, j, n int) {
+	version, err := syscall.GetVersion()
+	if err != nil {
+		return
+	}
+	return int(byte(version)), int(uint8(version >> 8)), int(version >> 16)
+}
+
+func CreateFile(
+	lpFileName string,
+	dwDesiredAccess DWORD,
+	dwShareMode DWORD,
+	lpSecurityAttributes uintptr,
+	dwCreationDisposition DWORD,
+	dwFlagsAndAttributes DWORD,
+	hTemplateFile HANDLE,
+
+) HANDLE {
+	ret, _, _ := procCreateFile.Call(
+		StringToUTF16Ptr(lpFileName),
+		uintptr(dwDesiredAccess),
+		uintptr(dwShareMode),
+		lpSecurityAttributes,
+		uintptr(dwCreationDisposition),
+		uintptr(dwFlagsAndAttributes),
+		uintptr(hTemplateFile),
+	)
+	if ret == INVALID_HANDLE_VALUE {
+		ret = 0
+	}
+	return HANDLE(ret)
+}
+
+func GetUserDefaultLocaleName() string {
+	var lpLocaleName [MAX_PATH]uint16
+	r, _, _ := procGetUserDefaultLocaleName.Call(uintptr(Utf16SpliceToPtr(lpLocaleName[:])), uintptr(MAX_PATH))
+	if r == 0 {
+		return ""
+	}
+	return UTF16SpliceToString(lpLocaleName[:])
+
+}

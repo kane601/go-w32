@@ -1,0 +1,560 @@
+// Copyright 2010-2012 The W32 Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package w32
+
+import (
+	"errors"
+	"fmt"
+	"syscall"
+	"unsafe"
+)
+
+var (
+	modadvapi32 = syscall.NewLazyDLL("advapi32.dll")
+
+	//	procRegSetKeyValue     = modadvapi32.NewProc("RegSetKeyValueW")
+	procCloseEventLog                = modadvapi32.NewProc("CloseEventLog")
+	procCloseServiceHandle           = modadvapi32.NewProc("CloseServiceHandle")
+	procControlService               = modadvapi32.NewProc("ControlService")
+	procControlTrace                 = modadvapi32.NewProc("ControlTraceW")
+	procInitializeSecurityDescriptor = modadvapi32.NewProc("InitializeSecurityDescriptor")
+	procOpenEventLog                 = modadvapi32.NewProc("OpenEventLogW")
+	procOpenSCManager                = modadvapi32.NewProc("OpenSCManagerW")
+	procOpenService                  = modadvapi32.NewProc("OpenServiceW")
+	procReadEventLog                 = modadvapi32.NewProc("ReadEventLogW")
+	procRegCloseKey                  = modadvapi32.NewProc("RegCloseKey")
+	procRegCreateKeyEx               = modadvapi32.NewProc("RegCreateKeyExW")
+	procRegEnumKeyEx                 = modadvapi32.NewProc("RegEnumKeyExW")
+	procRegGetValue                  = modadvapi32.NewProc("RegGetValueW")
+	procRegOpenKeyEx                 = modadvapi32.NewProc("RegOpenKeyExW")
+	procRegSetValueEx                = modadvapi32.NewProc("RegSetValueExW")
+	procSetSecurityDescriptorDacl    = modadvapi32.NewProc("SetSecurityDescriptorDacl")
+	procStartService                 = modadvapi32.NewProc("StartServiceW")
+	procStartTrace                   = modadvapi32.NewProc("StartTraceW")
+	procRegQueryValueEx              = modadvapi32.NewProc("RegQueryValueExW")
+	procOpenProcessToken             = modadvapi32.NewProc("OpenProcessToken")
+	procGetTokenInformation          = modadvapi32.NewProc("GetTokenInformation")
+	procDuplicateTokenEx             = modadvapi32.NewProc("DuplicateTokenEx")
+	procCreateProcessWithToken       = modadvapi32.NewProc("CreateProcessWithTokenW")
+)
+
+var (
+	SystemTraceControlGuid = GUID{
+		0x9e814aad,
+		0x3204,
+		0x11d2,
+		[8]byte{0x9a, 0x82, 0x00, 0x60, 0x08, 0xa8, 0x69, 0x39},
+	}
+)
+
+func RegCreateKey(hKey HKEY, subKey string) HKEY {
+	var result HKEY
+	ret, _, _ := procRegCreateKeyEx.Call(
+		uintptr(hKey),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(subKey))),
+		uintptr(0),
+		uintptr(0),
+		uintptr(0),
+		uintptr(KEY_ALL_ACCESS),
+		uintptr(0),
+		uintptr(unsafe.Pointer(&result)),
+		uintptr(0))
+	_ = ret
+	return result
+}
+
+func RegOpenKeyEx(hKey HKEY, subKey string, samDesired uint32) HKEY {
+	var result HKEY
+	ret, _, _ := procRegOpenKeyEx.Call(
+		uintptr(hKey),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(subKey))),
+		uintptr(0),
+		uintptr(samDesired),
+		uintptr(unsafe.Pointer(&result)))
+
+	if ret != ERROR_SUCCESS {
+		if _Debug {
+			fmt.Printf("RegOpenKeyEx(%d, %s, %d) failed", hKey, subKey, samDesired)
+		}
+		return 0
+	}
+	return result
+}
+
+func RegCloseKey(hKey HKEY) error {
+	var err error
+	ret, _, _ := procRegCloseKey.Call(
+		uintptr(hKey))
+
+	if ret != ERROR_SUCCESS {
+		err = errors.New("RegCloseKey failed")
+	}
+	return err
+}
+
+func RegSetValueEx(hKey HKEY, valName string, flags uint32, value []byte) (errno int) {
+	var lptr, vptr unsafe.Pointer
+	if len(valName) > 0 {
+		lptr = unsafe.Pointer(syscall.StringToUTF16Ptr(valName))
+	}
+	if len(value) > 0 {
+		vptr = unsafe.Pointer(&value[0])
+	}
+	ret, _, _ := procRegSetValueEx.Call(
+		uintptr(hKey),
+		uintptr(lptr),
+		uintptr(0),
+		uintptr(flags),
+		uintptr(vptr),
+		uintptr(len(value)))
+
+	return int(ret)
+}
+
+func RegGetValue(hKey HKEY, subKey string, value string, flags uint32) (uint32, []byte) {
+	var bufLen uint32
+	var valptr unsafe.Pointer
+	var subkeyptr unsafe.Pointer
+	if len(value) > 0 {
+		valptr = unsafe.Pointer(syscall.StringToUTF16Ptr(value))
+	}
+	if len(subKey) > 0 {
+		subkeyptr = unsafe.Pointer(syscall.StringToUTF16Ptr(subKey))
+	}
+	procRegGetValue.Call(
+		uintptr(hKey),
+		uintptr(subkeyptr),
+		uintptr(valptr),
+		uintptr(flags),
+		0,
+		0,
+		uintptr(unsafe.Pointer(&bufLen)))
+
+	if bufLen == 0 {
+		return 0, nil
+	}
+
+	var ty uint32
+	buf := make([]byte, bufLen)
+	ret, _, _ := procRegGetValue.Call(
+		uintptr(hKey),
+		uintptr(subkeyptr),
+		uintptr(valptr),
+		uintptr(flags),
+		uintptr(unsafe.Pointer(&ty)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&bufLen)))
+
+	if ret != ERROR_SUCCESS {
+		return 0, nil
+	}
+
+	return ty, buf
+}
+
+func RegGetRaw(hKey HKEY, subKey string, value string, flags uint32, rftFlags uint32) (uint32, []byte) {
+
+	hUnistall := RegOpenKeyEx(hKey, subKey, flags|KEY_READ)
+	if hUnistall != 0 {
+		defer RegCloseKey(hUnistall)
+	} else {
+		return 1, nil
+	}
+
+	if rftFlags == 0 {
+		rftFlags = RRF_RT_ANY
+	}
+
+	return RegGetValue(hUnistall, "", value, rftFlags)
+}
+
+func RegGetRawAll(hKey HKEY, subKey string, value string) (uint32, []byte) {
+	t, d := RegGetRaw(hKey, subKey, value, KEY_READ, 0)
+	if t != 0 {
+		return t, d
+	}
+
+	if GetSysBit() == 32 {
+		return 0, nil
+	}
+
+	if GetAppBit() == 32 {
+		return RegGetRaw64(hKey, subKey, value)
+	}
+	return RegGetRaw32(hKey, subKey, value)
+}
+
+func RegGetRaw32(hKey HKEY, subKey string, value string) (uint32, []byte) {
+	return RegGetRaw(hKey, subKey, value, KEY_WOW64_32KEY, 0)
+}
+
+func RegGetRawDef(hKey HKEY, subKey string, value string) (uint32, []byte) {
+	return RegGetRaw(hKey, subKey, value, 0, 0)
+}
+
+func RegGetRaw64(hKey HKEY, subKey string, value string) (uint32, []byte) {
+	return RegGetRaw(hKey, subKey, value, KEY_WOW64_64KEY, 0)
+}
+
+//RegQueryValueEx ...
+func RegQueryValueEx(hKey HKEY, value string) (dataType int32, raw []byte) {
+	var bufLen uint32
+	var valptr unsafe.Pointer
+	if len(value) > 0 {
+		valptr = unsafe.Pointer(syscall.StringToUTF16Ptr(value))
+	}
+	procRegQueryValueEx.Call(
+		uintptr(hKey),
+		uintptr(valptr),
+		0,
+		uintptr(unsafe.Pointer(&dataType)),
+		0,
+		uintptr(unsafe.Pointer(&bufLen)))
+
+	if bufLen == 0 {
+		return 0, nil
+	}
+
+	buf := make([]byte, bufLen)
+	ret, _, _ := procRegGetValue.Call(
+		uintptr(hKey),
+		uintptr(valptr),
+		0,
+		uintptr(unsafe.Pointer(&dataType)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&bufLen)))
+
+	if ret != ERROR_SUCCESS {
+		return 0, nil
+	}
+
+	return 0, buf
+}
+
+func RegSetBinary(hKey HKEY, valName string, value []byte) (errno int) {
+	return RegSetValueEx(hKey, valName, REG_BINARY, value)
+}
+
+func RegGetString(hKey HKEY, subKey string, value string) string {
+	var bufLen uint32
+	procRegGetValue.Call(
+		uintptr(hKey),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(subKey))),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(value))),
+		uintptr(RRF_RT_REG_SZ),
+		0,
+		0,
+		uintptr(unsafe.Pointer(&bufLen)))
+
+	if bufLen == 0 {
+		return ""
+	}
+
+	buf := make([]uint16, bufLen)
+	ret, _, _ := procRegGetValue.Call(
+		uintptr(hKey),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(subKey))),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(value))),
+		uintptr(RRF_RT_REG_SZ),
+		0,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&bufLen)))
+
+	if ret != ERROR_SUCCESS {
+		return ""
+	}
+
+	return syscall.UTF16ToString(buf)
+}
+
+func OpenProcessToken(ProcessHandle HANDLE, DesiredAccess DWORD) (TokenHandle HANDLE) {
+	res, _, _ := procOpenProcessToken.Call(
+		uintptr(ProcessHandle),
+		uintptr(DesiredAccess),
+		uintptr(unsafe.Pointer(&TokenHandle)))
+	if 1 != res {
+		TokenHandle = 0
+	}
+	return
+}
+
+func GetTokenInformation(tokenHandle HANDLE, tokenInformationClass uint32, outinfo uintptr, inlen uint32) (outlen uint32) {
+	res, _, _ := procGetTokenInformation.Call(
+		uintptr(tokenHandle),
+		uintptr(tokenInformationClass),
+		outinfo,
+		uintptr(inlen),
+		uintptr(unsafe.Pointer(&outlen)))
+	if 1 != res {
+		outlen = 0
+	}
+	return
+}
+
+func DuplicateTokenEx(hExistingToken HANDLE, dwDesiredAccess uint32, impersonationLevel uint32, tokenType uint32) (newToken HANDLE) {
+	res, _, _ := procDuplicateTokenEx.Call(
+		uintptr(hExistingToken),
+		uintptr(dwDesiredAccess),
+		0,
+		uintptr(impersonationLevel),
+		uintptr(tokenType),
+		uintptr(unsafe.Pointer(&newToken)))
+	if 1 != res {
+		newToken = 0
+	}
+	return
+}
+
+func CreateProcessWithToken(hToken HANDLE, dwLogonFlags DWORD, cmd string, lpStartupInfo LPSTARTUPINFOW, lpProcessInformation LPPROCESS_INFORMATION) bool {
+
+	var lpCommandLine uintptr
+	if len(cmd) > 0 {
+		lpCommandLine = StringToUTF16Ptr(cmd)
+	}
+	res, _, _ := procCreateProcessWithToken.Call(
+		uintptr(hToken),
+		uintptr(dwLogonFlags),
+		uintptr(0),
+		lpCommandLine,
+		uintptr(0),
+		uintptr(0),
+		uintptr(0),
+		uintptr(unsafe.Pointer(lpStartupInfo)),
+		uintptr(unsafe.Pointer(lpProcessInformation)))
+
+	return 1 == res
+}
+
+/*
+func RegSetKeyValue(hKey HKEY, subKey string, valueName string, dwType uint32, data uintptr, cbData uint16) (errno int) {
+	ret, _, _ := procRegSetKeyValue.Call(
+		uintptr(hKey),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(subKey))),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(valueName))),
+		uintptr(dwType),
+		data,
+		uintptr(cbData))
+
+	return int(ret)
+}
+*/
+
+func RegEnumKeyEx(hKey HKEY, index uint32) string {
+	var bufLen uint32 = 255
+	buf := make([]uint16, bufLen)
+	procRegEnumKeyEx.Call(
+		uintptr(hKey),
+		uintptr(index),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&bufLen)),
+		0,
+		0,
+		0,
+		0)
+	return syscall.UTF16ToString(buf)
+}
+
+func RegEnumKeyNames(hKey HKEY, subpath string) (ret []string) {
+	h := RegOpenKeyEx(hKey, subpath, KEY_READ)
+	if h != 0 {
+		defer RegCloseKey(h)
+	}
+	for i := 0; ; i++ {
+		k := RegEnumKeyEx(h, uint32(i))
+		if k == "" {
+			break
+		}
+		ret = append(ret, k)
+	}
+	return
+}
+
+func OpenEventLog(servername string, sourcename string) HANDLE {
+	ret, _, _ := procOpenEventLog.Call(
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(servername))),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(sourcename))))
+
+	return HANDLE(ret)
+}
+
+func ReadEventLog(eventlog HANDLE, readflags, recordoffset uint32, buffer []byte, numberofbytestoread uint32, bytesread, minnumberofbytesneeded *uint32) bool {
+	ret, _, _ := procReadEventLog.Call(
+		uintptr(eventlog),
+		uintptr(readflags),
+		uintptr(recordoffset),
+		uintptr(unsafe.Pointer(&buffer[0])),
+		uintptr(numberofbytestoread),
+		uintptr(unsafe.Pointer(bytesread)),
+		uintptr(unsafe.Pointer(minnumberofbytesneeded)))
+
+	return ret != 0
+}
+
+func CloseEventLog(eventlog HANDLE) bool {
+	ret, _, _ := procCloseEventLog.Call(
+		uintptr(eventlog))
+
+	return ret != 0
+}
+
+func OpenSCManager(lpMachineName, lpDatabaseName string, dwDesiredAccess uint32) (HANDLE, error) {
+	var p1, p2 uintptr
+	if len(lpMachineName) > 0 {
+		p1 = uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(lpMachineName)))
+	}
+	if len(lpDatabaseName) > 0 {
+		p2 = uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(lpDatabaseName)))
+	}
+	ret, _, lastErr := procOpenSCManager.Call(
+		p1,
+		p2,
+		uintptr(dwDesiredAccess))
+
+	if ret == 0 {
+		return 0, lastErr
+	}
+
+	return HANDLE(ret), nil
+}
+
+func CloseServiceHandle(hSCObject HANDLE) error {
+	ret, _, lastErr := procCloseServiceHandle.Call(uintptr(hSCObject))
+	if ret == 0 {
+		return lastErr
+	}
+	return nil
+}
+
+func OpenService(hSCManager HANDLE, lpServiceName string, dwDesiredAccess uint32) (HANDLE, error) {
+	ret, _, lastErr := procOpenService.Call(
+		uintptr(hSCManager),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(lpServiceName))),
+		uintptr(dwDesiredAccess))
+
+	if ret == 0 {
+		return 0, lastErr
+	}
+
+	return HANDLE(ret), nil
+}
+
+func StartService(hService HANDLE, lpServiceArgVectors []string) error {
+	l := len(lpServiceArgVectors)
+	var ret uintptr
+	var lastErr error
+	if l == 0 {
+		ret, _, lastErr = procStartService.Call(
+			uintptr(hService),
+			0,
+			0)
+	} else {
+		lpArgs := make([]uintptr, l)
+		for i := 0; i < l; i++ {
+			lpArgs[i] = uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(lpServiceArgVectors[i])))
+		}
+
+		ret, _, lastErr = procStartService.Call(
+			uintptr(hService),
+			uintptr(l),
+			uintptr(unsafe.Pointer(&lpArgs[0])))
+	}
+
+	if ret == 0 {
+		return lastErr
+	}
+
+	return nil
+}
+
+func ControlService(hService HANDLE, dwControl uint32, lpServiceStatus *SERVICE_STATUS) bool {
+	if lpServiceStatus == nil {
+		panic("ControlService:lpServiceStatus cannot be nil")
+	}
+
+	ret, _, _ := procControlService.Call(
+		uintptr(hService),
+		uintptr(dwControl),
+		uintptr(unsafe.Pointer(lpServiceStatus)))
+
+	return ret != 0
+}
+
+func ControlTrace(hTrace TRACEHANDLE, lpSessionName string, props *EVENT_TRACE_PROPERTIES, dwControl uint32) (success bool, e error) {
+
+	ret, _, _ := procControlTrace.Call(
+		uintptr(unsafe.Pointer(hTrace)),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(lpSessionName))),
+		uintptr(unsafe.Pointer(props)),
+		uintptr(dwControl))
+
+	if ret == ERROR_SUCCESS {
+		return true, nil
+	}
+	e = errors.New(fmt.Sprintf("error: 0x%x", ret))
+	return
+}
+
+func StartTrace(lpSessionName string, props *EVENT_TRACE_PROPERTIES) (hTrace TRACEHANDLE, e error) {
+
+	ret, _, _ := procStartTrace.Call(
+		uintptr(unsafe.Pointer(&hTrace)),
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(lpSessionName))),
+		uintptr(unsafe.Pointer(props)))
+
+	if ret == ERROR_SUCCESS {
+		return
+	}
+	e = errors.New(fmt.Sprintf("error: 0x%x", ret))
+	return
+}
+
+// http://msdn.microsoft.com/en-us/library/windows/desktop/aa378863(v=vs.85).aspx
+func InitializeSecurityDescriptor(rev uint16) (pSecurityDescriptor *SECURITY_DESCRIPTOR, e error) {
+
+	pSecurityDescriptor = &SECURITY_DESCRIPTOR{}
+
+	ret, _, lastErr := procInitializeSecurityDescriptor.Call(
+		uintptr(unsafe.Pointer(pSecurityDescriptor)),
+		uintptr(rev),
+	)
+
+	if ret != 0 {
+		return
+	}
+	e = lastErr
+	return
+}
+
+// http://msdn.microsoft.com/en-us/library/windows/desktop/aa379583(v=vs.85).aspx
+func SetSecurityDescriptorDacl(pSecurityDescriptor *SECURITY_DESCRIPTOR, pDacl *ACL) (e error) {
+
+	if pSecurityDescriptor == nil {
+		return errors.New("null descriptor")
+	}
+
+	var ret uintptr
+	var lastErr error
+	if pDacl == nil {
+		ret, _, lastErr = procSetSecurityDescriptorDacl.Call(
+			uintptr(unsafe.Pointer(pSecurityDescriptor)),
+			uintptr(1), // DaclPresent
+			uintptr(0), // pDacl
+			uintptr(0), // DaclDefaulted
+		)
+	} else {
+		ret, _, lastErr = procSetSecurityDescriptorDacl.Call(
+			uintptr(unsafe.Pointer(pSecurityDescriptor)),
+			uintptr(1), // DaclPresent
+			uintptr(unsafe.Pointer(pDacl)),
+			uintptr(0), //DaclDefaulted
+		)
+	}
+
+	if ret != 0 {
+		return
+	}
+	e = lastErr
+	return
+}
